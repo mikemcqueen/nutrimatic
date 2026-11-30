@@ -84,13 +84,6 @@ void intersect(NpyArray<uint32_t> small, NpyArray<uint32_t> big,
     }
 }
 
-std::string lower(std::string_view text) {
-    std::string out(text);
-    for (char& c : out)
-        if (c >= 'A' && c <= 'Z') c = char(c - 'A' + 'a');
-    return out;
-}
-
 // `part`'s words, split on single spaces, appended to `out`.
 void append_words(std::string_view part,
                   std::vector<std::string_view>* out) {
@@ -322,19 +315,13 @@ void ClueIndex::answers(std::string_view a, std::string_view b,
         shared.swap(next);
     }
 
-    std::string const joined[] = {
-        std::string(a) + ' ' + std::string(b),
-        std::string(a) + '-' + std::string(b),
-        std::string(b) + ' ' + std::string(a),
-        std::string(b) + '-' + std::string(a),
-    };
     std::vector<std::string> words;
     std::vector<uint32_t> found;
     for (uint32_t id : shared) {
         if (match == ClueMatch::exact) {
-            std::string const text = lower(clue(id));
-            if (std::find(std::begin(joined), std::end(joined), text) ==
-                std::end(joined))
+            clue_words(clue(id), &words);
+            if (!std::equal(words.begin(), words.end(), ab.begin(), ab.end()) &&
+                !std::equal(words.begin(), words.end(), ba.begin(), ba.end()))
                 continue;
         } else if (match == ClueMatch::adjacent) {
             clue_words(clue(id), &words);

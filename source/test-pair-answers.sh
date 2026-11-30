@@ -29,11 +29,11 @@ npy() {
   } > "$file"
 }
 
-# Answers DEN, MARK and NOPE; clue "New York" -> DEN, and
+# Answers DEN, MARK and NOPE; clue "New York!" -> DEN, and
 # "Big new york city" -> MARK, NOPE.
 mkdir data
 printf '\x03\x00\x00\x00\x03DEN\x04MARK\x04NOPE\x02\x00\x00\x00'\
-'\x08New York\x01\x00\x00\x00\x00\x00\x00\x00'\
+'\x09New York!\x01\x00\x00\x00\x00\x00\x00\x00'\
 '\x11Big new york city\x02\x00\x00\x00\x02\x00\x00\x00\x04\x00\x00\x00' \
   > data/cluedata
 mkdir data/index
@@ -41,7 +41,7 @@ printf '%s\n' big city new york > data/index/tokens.txt
 printf '%s\n' DEN MARK NOPE > data/index/answers.txt
 npy data/index/postings.npy 1 1 0 1 0 1
 npy data/index/postings_start.npy 0 1 2 4 6
-npy data/index/clue_off.npy 22 39
+npy data/index/clue_off.npy 22 40
 npy data/index/ref_start.npy 0 1 3
 npy data/index/refs.npy 0 2 4
 printf '{"version": 4, "source_size": %s, "source_mtime_ns": %s}\n' \

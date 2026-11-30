@@ -127,9 +127,11 @@ void Window::render() {
 
   if (ImGui::BeginTable("fields", 9)) {
     for (int i = 0; i < 9; ++i) {
-      ImGui::TableSetupColumn("", i == 0 || i == 2 || i == 3 || i == 4
-                                      ? ImGuiTableColumnFlags_WidthStretch
-                                      : ImGuiTableColumnFlags_WidthFixed);
+      ImGui::TableSetupColumn("",
+                              i == 0 || i == 2 || i == 3 || i == 4
+                                  ? ImGuiTableColumnFlags_WidthStretch
+                                  : ImGuiTableColumnFlags_WidthFixed,
+                              i == 2 ? 0.5f : 0.0f);
     }
     ImGui::TableNextRow();
     ImGui::TableNextColumn();

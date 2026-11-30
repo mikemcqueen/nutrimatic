@@ -44,8 +44,8 @@ struct CluePairCounts {
 enum class ClueMatch {
     // The clue has every word of the two parts, anywhere, in any order.
     together,
-    // The whole clue, ignoring case, is the two parts in either order joined
-    // by one space or hyphen.
+    // The clue's words are the two parts' words, in either order, and
+    // nothing else.
     exact,
     // The two parts' words are consecutive clue words, in either order.
     adjacent,

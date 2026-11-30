@@ -44,10 +44,12 @@ void usage(std::string_view program, FILE* out) {
           "  or X for none of them; without -e or -j a clue matches when it\n"
           "  has every word of both phrases, anywhere, in any order\n"
           "\noptions:\n", stdout);
-    dfs_help_option("-e, --exact", "match clues that are the pair's words, "
-                    "in either order, and nothing else");
-    dfs_help_option("-j, --adjacent", "match clues where the pair's words "
-                    "are adjacent, in either order");
+    dfs_help_option("-e, --exact", "match clues whose words are every word "
+                    "of both phrases, one phrase after the other in either "
+                    "order, and nothing else");
+    dfs_help_option("-j, --adjacent", "match clues with every word of both "
+                    "phrases in a row, one phrase after the other in either "
+                    "order");
     dfs_help_option("-p, --pairs-only", "print only the matching pairs, one "
                     "per line, without their answers; DICT isn't read");
     dfs_help_option("-d DICT", "the dictionary, one word per line "
