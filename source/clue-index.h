@@ -2,16 +2,16 @@
 #define NUTRIMATIC_CLUE_INDEX_H
 
 #include "mapped-file.h"
+#include "word-table.h"
 
 #include <cstdint>
 #include <filesystem>
 #include <string>
 #include <string_view>
-#include <unordered_map>
 #include <vector>
 
 // The index format version ClueIndex reads.
-inline constexpr int CLUE_INDEX_VERSION = 4;
+inline constexpr int CLUE_INDEX_VERSION = 5;
 
 // What crossword clues say about a pair of words.
 struct CluePairCounts {
@@ -72,7 +72,9 @@ class ClueIndex {
   private:
     // The sorted clue ids containing `word`, empty when no clue has it.
     NpyArray<uint32_t> postings(std::string_view word) const;
-    // The sorted clue ids whose answer is `word`, upper-cased.
+    // postings() of a word by id, empty for -1.
+    NpyArray<uint32_t> word_postings(int64_t id) const;
+    // The sorted clue ids whose answer is `word`, lower-case.
     NpyArray<uint32_t> answer_clues(std::string_view word) const;
     std::string_view clue(uint32_t id) const;
 
@@ -83,10 +85,11 @@ class ClueIndex {
     NpyArray<uint32_t> postings_;
     NpyArray<uint32_t> postings_start_;
     NpyArray<uint32_t> clue_off_;
-    std::unordered_map<std::string, uint32_t> words_;
-    // Each distinct answer's clues: answer_start_[i] to answer_start_[i + 1]
-    // in answer_clues_.
-    std::unordered_map<std::string, uint32_t> answers_;
+    // Each word of tokens.txt, its id its line number.
+    WordTable words_;
+    // Each distinct answer, lower-cased, to its number. Its clues are
+    // answer_start_[number] to answer_start_[number + 1] in answer_clues_.
+    WordTable answers_;
     std::vector<uint32_t> answer_start_;
     std::vector<uint32_t> answer_clues_;
     // Each distinct answer, by its answers_ number.
@@ -99,6 +102,27 @@ class ClueIndex {
     NpyArray<uint32_t> ref_start_;
     NpyArray<uint32_t> refs_;
     std::vector<uint32_t> group_;
+    // Each clue's word count.
+    MappedFile clue_words_file_;
+    NpyArray<uint8_t> clue_words_;
+    // Every two words sharing a clue, by lower word id: its pairs are
+    // pair_start_[low] to pair_start_[low + 1], sorted by the higher id in
+    // pair_high_, each pair's counts at the same position of the arrays
+    // after it.
+    MappedFile pair_start_file_;
+    MappedFile pair_high_file_;
+    MappedFile pair_together_file_;
+    MappedFile pair_adjacent_file_;
+    MappedFile pair_adjacent_short_file_;
+    MappedFile pair_min_words_file_;
+    MappedFile pair_exact_file_;
+    NpyArray<uint32_t> pair_start_;
+    NpyArray<uint32_t> pair_high_;
+    NpyArray<uint32_t> pair_together_;
+    NpyArray<uint16_t> pair_adjacent_;
+    NpyArray<uint16_t> pair_adjacent_short_;
+    NpyArray<uint8_t> pair_min_words_;
+    NpyArray<uint8_t> pair_exact_;
 };
 
 #endif

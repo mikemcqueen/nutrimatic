@@ -11,20 +11,26 @@ fail() {
   exit 1
 }
 
-# npy FILE VALUES...: a 1-D little-endian uint32 .npy file.
+# npy FILE WIDTH VALUES...: a 1-D little-endian .npy file of WIDTH-byte
+# unsigned integers, WIDTH 1, 2 or 4.
 npy() {
-  local file=$1
-  shift
-  local header="{'descr': '<u4', 'fortran_order': False, 'shape': ($#,), }"
+  local file=$1 width=$2
+  shift 2
+  local descr='<u4'
+  (( width == 2 )) && descr='<u2'
+  (( width == 1 )) && descr='|u1'
+  local header="{'descr': '$descr', 'fortran_order': False, 'shape': ($#,), }"
   while (( (10 + ${#header} + 1) % 64 != 0 )); do header+=' '; done
   header+=$'\n'
   {
     printf '\x93NUMPY\x01\x00'
     printf "\\x$(printf %02x $(( ${#header} & 255 )))\\x$(printf %02x $(( ${#header} >> 8 )))"
     printf '%s' "$header"
-    local value
+    local value byte
     for value in "$@"; do
-      printf "\\x$(printf %02x $(( value & 255 )))\\x$(printf %02x $(( (value >> 8) & 255 )))\\x00\\x00"
+      for (( byte = 0; byte < width; ++byte )); do
+        printf "\\x$(printf %02x $(( (value >> (8 * byte)) & 255 )))"
+      done
     done
   } > "$file"
 }
@@ -39,12 +45,20 @@ printf '\x03\x00\x00\x00\x03DEN\x04MARK\x04NOPE\x02\x00\x00\x00'\
 mkdir data/index
 printf '%s\n' big city new york > data/index/tokens.txt
 printf '%s\n' DEN MARK NOPE > data/index/answers.txt
-npy data/index/postings.npy 1 1 0 1 0 1
-npy data/index/postings_start.npy 0 1 2 4 6
-npy data/index/clue_off.npy 22 40
-npy data/index/ref_start.npy 0 1 3
-npy data/index/refs.npy 0 2 4
-printf '{"version": 4, "source_size": %s, "source_mtime_ns": %s}\n' \
+npy data/index/postings.npy 4 1 1 0 1 0 1
+npy data/index/postings_start.npy 4 0 1 2 4 6
+npy data/index/clue_off.npy 4 22 40
+npy data/index/ref_start.npy 4 0 1 3
+npy data/index/refs.npy 4 0 2 4
+npy data/index/clue_words.npy 1 2 4
+npy data/index/pair_start.npy 4 0 3 5 6 6
+npy data/index/pair_high.npy 4 1 2 3 2 3 3
+npy data/index/pair_together.npy 4 1 1 1 1 1 2
+npy data/index/pair_adjacent.npy 2 0 1 0 0 1 2
+npy data/index/pair_adjacent_short.npy 2 0 0 0 0 0 1
+npy data/index/pair_min_words.npy 1 4 4 4 4 4 2
+npy data/index/pair_exact.npy 1 0 0 0 0 0 1
+printf '{"version": 5, "source_size": %s, "source_mtime_ns": %s}\n' \
   "$(stat -c %s data/cluedata)" "$(date -r data/cluedata +%s%N)" \
   > data/index/metadata.json
 

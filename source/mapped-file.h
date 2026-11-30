@@ -43,17 +43,21 @@ struct NpyArray {
 };
 
 // Finds the 1-D array in `file`, an .npy file whose dtype is `descr`
-// ("<u4" or "<u8"), of `width`-byte elements. False, with `*error` set, when
-// the header doesn't describe one.
+// ("|u1", "<u2", "<u4" or "<u8"), of `width`-byte elements. False, with
+// `*error` set, when the header doesn't describe one.
 bool npy_array(MappedFile const& file, std::string_view descr, size_t width,
                void const** data, size_t* size, std::string* error);
 
 template <typename T>
 bool npy_array(MappedFile const& file, NpyArray<T>* out, std::string* error) {
-    static_assert(sizeof(T) == 4 || sizeof(T) == 8);
+    static_assert(sizeof(T) == 1 || sizeof(T) == 2 || sizeof(T) == 4 ||
+                  sizeof(T) == 8);
+    char const* const descr = sizeof(T) == 1 ? "|u1"
+        : sizeof(T) == 2                     ? "<u2"
+        : sizeof(T) == 4                     ? "<u4"
+                                             : "<u8";
     void const* data;
-    if (!npy_array(file, sizeof(T) == 4 ? "<u4" : "<u8", sizeof(T), &data,
-                   &out->size, error))
+    if (!npy_array(file, descr, sizeof(T), &data, &out->size, error))
         return false;
     out->data = static_cast<T const*>(data);
     return true;

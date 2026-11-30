@@ -262,7 +262,7 @@ pairs = executable('pairs', 'pairs.cpp',
   install: true)
 
 pair_evidence_lib = static_library('pair-evidence',
-  ['mapped-file.cpp', 'clue-index.cpp', 'p1-index.cpp',
+  ['mapped-file.cpp', 'word-table.cpp', 'clue-index.cpp', 'p1-index.cpp',
    'pair-evidence.cpp'],
   dependencies: thread_dep)
 

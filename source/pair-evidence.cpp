@@ -181,10 +181,7 @@ void default_prior_paths(PriorPaths* paths) {
         paths->p1 = P1_INDEX_PATH;
         paths->p1_default = true;
     }
-    if (!paths->clues && std::filesystem::exists(CLUEDATA_PATH, error)) {
-        paths->clues = CLUEDATA_PATH;
-        paths->clues_default = true;
-    }
+    if (!paths->clues) paths->clues = CLUEDATA_PATH;
 }
 
 bool open_default_prior(std::string_view program, PriorPaths* paths,
@@ -200,9 +197,6 @@ bool open_default_prior(std::string_view program, PriorPaths* paths,
         if (failed == PriorIndex::p1 && paths->p1_default) {
             path = &paths->p1;
             paths->p1_default = false;
-        } else if (failed == PriorIndex::clues && paths->clues_default) {
-            path = &paths->clues;
-            paths->clues_default = false;
         } else if (skipped.empty()) {
             report(program, "%s", error.c_str());
             return false;

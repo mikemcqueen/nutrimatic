@@ -16,20 +16,26 @@ fail() {
   exit 1
 }
 
-# npy FILE VALUES...: a 1-D little-endian uint32 .npy file.
+# npy FILE WIDTH VALUES...: a 1-D little-endian .npy file of WIDTH-byte
+# unsigned integers, WIDTH 1, 2 or 4.
 npy() {
-  local file=$1
-  shift
-  local header="{'descr': '<u4', 'fortran_order': False, 'shape': ($#,), }"
+  local file=$1 width=$2
+  shift 2
+  local descr='<u4'
+  (( width == 2 )) && descr='<u2'
+  (( width == 1 )) && descr='|u1'
+  local header="{'descr': '$descr', 'fortran_order': False, 'shape': ($#,), }"
   while (( (10 + ${#header} + 1) % 64 != 0 )); do header+=' '; done
   header+=$'\n'
   {
     printf '\x93NUMPY\x01\x00'
     printf "\\x$(printf %02x $(( ${#header} & 255 )))\\x$(printf %02x $(( ${#header} >> 8 )))"
     printf '%s' "$header"
-    local value
+    local value byte
     for value in "$@"; do
-      printf "\\x$(printf %02x $(( value & 255 )))\\x$(printf %02x $(( (value >> 8) & 255 )))\\x00\\x00"
+      for (( byte = 0; byte < width; ++byte )); do
+        printf "\\x$(printf %02x $(( (value >> (8 * byte)) & 255 )))"
+      done
     done
   } > "$file"
 }
@@ -53,14 +59,22 @@ index=$test_dir/data/index
 mkdir "$index"
 printf '%s\n' american code darts nine writer > "$index/tokens.txt"
 printf '%s\n' POUND ABELARD > "$index/answers.txt"
-npy "$index/postings.npy" 0 1 1 1 0
-npy "$index/postings_start.npy" 0 1 2 3 4 5
-npy "$index/clue_off.npy" 22 46
-npy "$index/ref_start.npy" 0 1 1
-npy "$index/refs.npy" 0
+npy "$index/postings.npy" 4 0 1 1 1 0
+npy "$index/postings_start.npy" 4 0 1 2 3 4 5
+npy "$index/clue_off.npy" 4 22 46
+npy "$index/ref_start.npy" 4 0 1 1
+npy "$index/refs.npy" 4 0
+npy "$index/clue_words.npy" 1 2 3
+npy "$index/pair_start.npy" 4 0 1 3 4 4 4
+npy "$index/pair_high.npy" 4 4 2 3 3
+npy "$index/pair_together.npy" 4 1 1 1 1
+npy "$index/pair_adjacent.npy" 2 1 1 0 1
+npy "$index/pair_adjacent_short.npy" 2 1 1 0 1
+npy "$index/pair_min_words.npy" 1 2 3 3 3
+npy "$index/pair_exact.npy" 1 1 0 0 0
 size=$(stat -c %s "$test_dir/data/cluedata")
 mtime=$(date -r "$test_dir/data/cluedata" +%s%N)
-printf '{"version": 4, "source_size": %s, "source_mtime_ns": %s}\n' \
+printf '{"version": 5, "source_size": %s, "source_mtime_ns": %s}\n' \
   "$size" "$mtime" > "$index/metadata.json"
 
 printf '%s\n' pound,writer nine,darts abelard,author writer,pound \
@@ -146,15 +160,20 @@ expected='3.800008 pound,writer
 1.550004 abelard,author'
 [[ $actual == "$expected" ]] || fail "idx/p1.idx was not the default: $actual"
 
-mkdir -p cluer/data
-cp "$test_dir/data/cluedata" cluer/data/cluedata
-actual=$("$pair_prior" --p1 "$test_dir/p1.idx" "$test_dir/pairs" 2> err)
+"$pair_prior" --p1 "$test_dir/p1.idx" "$test_dir/pairs" 2> /dev/null &&
+  fail "a missing default clue index was skipped"
+actual=$("$pair_prior" --p1 "$test_dir/p1.idx" --prior-weights mean=1 \
+  "$test_dir/pairs")
 expected='0.800008 pound,writer
 0.000000 nine,darts
 0.550004 abelard,author'
-[[ $actual == "$expected" ]] || fail "a bad default clue index wasn't skipped: $actual"
-grep -q 'skipping cluer/data/cluedata' err ||
-  fail "no warning for the skipped clue index"
+[[ $actual == "$expected" ]] || fail "p1 terms needed the clue index: $actual"
+
+mkdir -p cluer/data
+cp "$test_dir/data/cluedata" cluer/data/cluedata
+"$pair_prior" --p1 "$test_dir/p1.idx" "$test_dir/pairs" 2> err &&
+  fail "a bad default clue index was skipped"
+grep -q 'cluer/data' err || fail "no error for the bad clue index: $(cat err)"
 
 touch -d '2001-01-01' "$test_dir/data/cluedata"
 if "$pair_prior" --clues "$test_dir/data/cluedata" --features \

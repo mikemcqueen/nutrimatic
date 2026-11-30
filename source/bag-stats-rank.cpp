@@ -262,9 +262,8 @@ void help_rank_sort_options(bool pair_score) {
                     "or --no-prior", P1_INDEX_PATH, prior_users);
     dfs_help_option("--clues CLUEDATA",
                     "score each pair's prior from the cluer clue index "
-                    "beside CLUEDATA too, or alone (default: %s when it "
-                    "exists, skipped with a warning when it can't be "
-                    "opened); with neither index, the picks have no prior",
+                    "beside CLUEDATA too, or alone (default: %s; an error "
+                    "when a weighted term needs it and it can't be opened)",
                     CLUEDATA_PATH);
     dfs_help_option("--prior-weights SPEC",
                     "how --p1 and --clues score a pair, as pair-prior "
@@ -372,15 +371,10 @@ bool load_pick_bags(std::string_view program, RankArgs const& args,
         if (!open_default_prior(program, &paths, args.prior_weights, false,
                                 &weights, &evidence))
             return false;
-        if (paths.p1 || paths.clues)
-            prior = [&](DfsPairRow const& row, double* out) {
-                *out = prior_score(evidence.lookup(row.left, row.right),
-                                   weights);
-                return true;
-            };
-        else
-            warn(program, "no prior index, neither %s nor %s; ranking "
-                 "without a prior", P1_INDEX_PATH, CLUEDATA_PATH);
+        prior = [&](DfsPairRow const& row, double* out) {
+            *out = prior_score(evidence.lookup(row.left, row.right), weights);
+            return true;
+        };
     }
     *has_prior = bool(prior);
     std::vector<PairBag>* const loaded = final_bags ? final_bags : pair_bags;

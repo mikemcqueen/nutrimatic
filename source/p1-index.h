@@ -2,6 +2,7 @@
 #define NUTRIMATIC_P1_INDEX_H
 
 #include "mapped-file.h"
+#include "word-table.h"
 
 #include <cstdint>
 #include <filesystem>
@@ -41,19 +42,13 @@ class P1Index {
     bool yes(std::string_view a, std::string_view b, P1Yes* out) const;
 
   private:
-    // The word's id, or -1.
-    int64_t word(std::string_view text) const;
-
     MappedFile file_;
-    NpyArray<uint32_t> word_offsets_;
-    char const* word_text_ = nullptr;
+    WordTableView word_table_;
     size_t words_ = 0;
     NpyArray<uint64_t> keys_;
     uint16_t const* values_ = nullptr;
     // Indexed by the lower word id: where its keys start in keys_.
     uint32_t const* pair_starts_ = nullptr;
-    // Open-addressed by word_hash(), word id + 1 per slot, 0 when empty.
-    NpyArray<uint32_t> word_slots_;
 };
 
 #endif

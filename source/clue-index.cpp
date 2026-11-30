@@ -1,6 +1,7 @@
 #include "clue-index.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -43,6 +44,24 @@ std::string upper(std::string_view text) {
     for (char& c : out)
         if (c >= 'a' && c <= 'z') c = char(c - 'a' + 'A');
     return out;
+}
+
+std::string lower(std::string_view text) {
+    std::string out(text);
+    for (char& c : out)
+        if (c >= 'A' && c <= 'Z') c = char(c - 'A' + 'a');
+    return out;
+}
+
+// The longest pair, both words together, ClueIndex::pair() takes.
+constexpr size_t PHRASE_MAX = 64;
+
+// Writes `first` then `second` to `out`.
+std::string_view join(std::string_view first, std::string_view second,
+                      char* out) {
+    first.copy(out, first.size());
+    second.copy(out + first.size(), second.size());
+    return std::string_view(out, first.size() + second.size());
 }
 
 bool word_char(char c) {
@@ -137,7 +156,24 @@ bool ClueIndex::open(std::filesystem::path const& cluedata,
         !open_array(dir, "clue_off.npy", &clue_off_file_, &clue_off_, error) ||
         !open_array(dir, "ref_start.npy", &ref_start_file_, &ref_start_,
                     error) ||
-        !open_array(dir, "refs.npy", &refs_file_, &refs_, error))
+        !open_array(dir, "refs.npy", &refs_file_, &refs_, error) ||
+        !open_array(dir, "clue_words.npy", &clue_words_file_, &clue_words_,
+                    error) ||
+        !open_array(dir, "pair_start.npy", &pair_start_file_, &pair_start_,
+                    error) ||
+        !open_array(dir, "pair_high.npy", &pair_high_file_, &pair_high_,
+                    error) ||
+        !open_array(dir, "pair_together.npy", &pair_together_file_,
+                    &pair_together_, error) ||
+        !open_array(dir, "pair_adjacent.npy", &pair_adjacent_file_,
+                    &pair_adjacent_, error) ||
+        !open_array(dir, "pair_adjacent_short.npy",
+                    &pair_adjacent_short_file_, &pair_adjacent_short_,
+                    error) ||
+        !open_array(dir, "pair_min_words.npy", &pair_min_words_file_,
+                    &pair_min_words_, error) ||
+        !open_array(dir, "pair_exact.npy", &pair_exact_file_, &pair_exact_,
+                    error))
         return false;
 
     std::string tokens;
@@ -145,10 +181,11 @@ bool ClueIndex::open(std::filesystem::path const& cluedata,
     if (!read_text(dir / "tokens.txt", &tokens, error) ||
         !read_text(dir / "answers.txt", &answers, error))
         return false;
-    words_.clear();
-    for (size_t i = 0, id = 0; i < tokens.size(); ++id) {
+    words_ = WordTable(
+        size_t(std::count(tokens.begin(), tokens.end(), '\n')) + 1);
+    for (size_t i = 0; i < tokens.size();) {
         size_t const end = std::min(tokens.find('\n', i), tokens.size());
-        words_.emplace(tokens.substr(i, end - i), uint32_t(id));
+        words_.add(std::string_view(tokens).substr(i, end - i));
         i = end + 1;
     }
     auto const disagree = [&] {
@@ -171,17 +208,30 @@ bool ClueIndex::open(std::filesystem::path const& cluedata,
             return disagree();
     for (uint32_t clue : postings_)
         if (clue >= clue_off_.size) return disagree();
+    size_t const pairs = pair_high_.size;
+    if (clue_words_.size != clue_off_.size ||
+        pair_start_.size != words_.size() + 1 || pair_start_[0] != 0 ||
+        pair_start_[words_.size()] != pairs ||
+        pair_together_.size != pairs || pair_adjacent_.size != pairs ||
+        pair_adjacent_short_.size != pairs ||
+        pair_min_words_.size != pairs || pair_exact_.size != pairs)
+        return disagree();
+    for (size_t i = 0; i < words_.size(); ++i)
+        if (pair_start_[i] > pair_start_[i + 1]) return disagree();
+    for (uint32_t high : pair_high_)
+        if (high >= words_.size()) return disagree();
 
     group_.clear();
-    answers_.clear();
+    answers_ = WordTable(
+        size_t(std::count(answers.begin(), answers.end(), '\n')) + 1);
     answer_names_.clear();
     for (size_t i = 0; i < answers.size();) {
         size_t const end = std::min(answers.find('\n', i), answers.size());
-        auto const inserted = answers_.emplace(
-            upper(std::string_view(answers).substr(i, end - i)),
-            uint32_t(answers_.size()));
-        if (inserted.second) answer_names_.push_back(inserted.first->first);
-        group_.push_back(inserted.first->second);
+        std::string_view const answer =
+            std::string_view(answers).substr(i, end - i);
+        uint32_t const id = answers_.add(lower(answer));
+        if (id == answer_names_.size()) answer_names_.push_back(upper(answer));
+        group_.push_back(id);
         i = end + 1;
     }
     answer_start_.assign(answers_.size() + 1, 0);
@@ -214,19 +264,20 @@ bool ClueIndex::open(std::filesystem::path const& cluedata,
 }
 
 NpyArray<uint32_t> ClueIndex::postings(std::string_view word) const {
-    auto const found = words_.find(std::string(word));
-    if (found == words_.end()) return {};
-    uint32_t const start = postings_start_[found->second];
-    return {postings_.data + start,
-            postings_start_[found->second + 1] - start};
+    return word_postings(words_.find(word));
+}
+
+NpyArray<uint32_t> ClueIndex::word_postings(int64_t id) const {
+    if (id < 0) return {};
+    uint32_t const start = postings_start_[id];
+    return {postings_.data + start, postings_start_[id + 1] - start};
 }
 
 NpyArray<uint32_t> ClueIndex::answer_clues(std::string_view word) const {
-    auto const found = answers_.find(upper(word));
-    if (found == answers_.end()) return {};
-    uint32_t const start = answer_start_[found->second];
-    return {answer_clues_.data() + start,
-            answer_start_[found->second + 1] - start};
+    int64_t const id = answers_.find(word);
+    if (id < 0) return {};
+    uint32_t const start = answer_start_[id];
+    return {answer_clues_.data() + start, answer_start_[id + 1] - start};
 }
 
 std::string_view ClueIndex::clue(uint32_t id) const {
@@ -237,53 +288,53 @@ std::string_view ClueIndex::clue(uint32_t id) const {
 
 CluePairCounts ClueIndex::pair(std::string_view a, std::string_view b) const {
     CluePairCounts out;
-    NpyArray<uint32_t> const clues_a = postings(a);
-    NpyArray<uint32_t> const clues_b = postings(b);
+    int64_t const id_a = words_.find(a);
+    int64_t const id_b = words_.find(b);
+    NpyArray<uint32_t> const clues_a = word_postings(id_a);
+    NpyArray<uint32_t> const clues_b = word_postings(id_b);
     out.clues_a = uint32_t(clues_a.size);
     out.clues_b = uint32_t(clues_b.size);
 
     std::vector<uint32_t> shared;
-    std::vector<std::string> words;
     auto const answer_side = [&](std::string_view answer,
-                                 NpyArray<uint32_t> other_clues,
-                                 std::string_view other) {
+                                 NpyArray<uint32_t> other_clues) {
         intersect(answer_clues(answer), other_clues, &shared);
         out.answer_links += uint32_t(shared.size());
         for (uint32_t id : shared) {
-            clue_words(clue(id), &words);
-            out.answer_exact += words.size() == 1 && words[0] == other;
-            if (out.answer_min_words == 0 ||
-                words.size() < out.answer_min_words)
-                out.answer_min_words = uint32_t(words.size());
+            uint32_t const words = clue_words_[id];
+            out.answer_exact += words == 1;
+            if (out.answer_min_words == 0 || words < out.answer_min_words)
+                out.answer_min_words = words;
         }
     };
-    answer_side(a, clues_b, b);
-    answer_side(b, clues_a, a);
+    answer_side(a, clues_b);
+    answer_side(b, clues_a);
 
-    std::string ab(a);
-    ab += b;
-    std::string ba(b);
-    ba += a;
+    if (a.size() + b.size() > PHRASE_MAX) {
+        fprintf(stderr, "clue index: pair %.*s,%.*s is over %zu letters\n",
+                int(a.size()), a.data(), int(b.size()), b.data(), PHRASE_MAX);
+        std::abort();
+    }
+    char ab_text[PHRASE_MAX];
+    char ba_text[PHRASE_MAX];
+    std::string_view const ab = join(a, b, ab_text);
+    std::string_view const ba = join(b, a, ba_text);
     out.phrase_answer = uint32_t(answer_clues(ab).size);
     if (ba != ab) out.phrase_answer += uint32_t(answer_clues(ba).size);
 
-    if (clues_a.size == 0 || clues_b.size == 0) return out;
-    intersect(clues_a, clues_b, &shared);
-    out.together = uint32_t(shared.size());
-    for (uint32_t id : shared) {
-        clue_words(clue(id), &words);
-        bool next_to = false;
-        for (size_t i = 1; i < words.size(); ++i)
-            next_to |= (words[i - 1] == a && words[i] == b) ||
-                (words[i - 1] == b && words[i] == a);
-        out.adjacent += next_to;
-        out.adjacent_short += next_to && words.size() <= 3;
-        out.exact += words.size() == 2 &&
-            ((words[0] == a && words[1] == b) ||
-             (words[0] == b && words[1] == a));
-        if (out.min_words == 0 || words.size() < out.min_words)
-            out.min_words = uint32_t(words.size());
-    }
+    if (id_a < 0 || id_b < 0 || id_a == id_b) return out;
+    size_t const low = size_t(std::min(id_a, id_b));
+    uint32_t const high = uint32_t(std::max(id_a, id_b));
+    uint32_t const* const first = pair_high_.begin() + pair_start_[low];
+    uint32_t const* const last = pair_high_.begin() + pair_start_[low + 1];
+    uint32_t const* const found = std::lower_bound(first, last, high);
+    if (found == last || *found != high) return out;
+    size_t const i = size_t(found - pair_high_.begin());
+    out.together = pair_together_[i];
+    out.adjacent = pair_adjacent_[i];
+    out.adjacent_short = pair_adjacent_short_[i];
+    out.min_words = pair_min_words_[i];
+    out.exact = pair_exact_[i];
     return out;
 }
 

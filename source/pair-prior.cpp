@@ -68,8 +68,8 @@ void usage(std::string_view program, FILE* out) {
                     "can't be opened)", P1_INDEX_PATH);
     dfs_help_option("--clues CLUEDATA",
                     "look pairs up in the cluer clue index beside CLUEDATA, "
-                    "in its index directory (default: %s when it exists, "
-                    "skipped with a warning when it can't be opened)",
+                    "in its index directory (default: %s; an error when "
+                    "a weighted term needs it and it can't be opened)",
                     CLUEDATA_PATH);
     dfs_help_option("--prior-weights SPEC",
                     "SCORE is the sum of each term's weight times its value, "
@@ -160,11 +160,6 @@ bool parse_args(char* argv[], Args* out, bool* help) {
         out->pairs.push_back(arg);
     if (out->pairs.empty()) return false;
     default_prior_paths(&out->paths);
-    if (!out->manifest && !out->paths.p1 && !out->paths.clues) {
-        report(PROGRAM, "needs --p1, --clues or both, or %s or %s here",
-               P1_INDEX_PATH, CLUEDATA_PATH);
-        return false;
-    }
     if (out->features && out->prior_weights) {
         report(PROGRAM, "--features and --prior-weights don't go together");
         return false;
@@ -303,10 +298,6 @@ int main(int argc, char* argv[]) {
         if (!open_default_prior(PROGRAM, &args.paths, args.prior_weights,
                                 args.features, &weights, &source))
             return 1;
-        if (!args.paths.p1 && !args.paths.clues) {
-            report(PROGRAM, "no index left to read");
-            return 1;
-        }
     }
     if (args.ranked &&
         std::any_of(weights.weights.begin(), weights.weights.end(),

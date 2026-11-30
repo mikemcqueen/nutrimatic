@@ -15,7 +15,10 @@
 bool read_input_file(
     std::string_view program, std::filesystem::path const& path,
     std::function<bool(std::istream&)> const& read) {
-  if (path == "-") return read(std::cin);
+  if (path == "-") {
+    std::cin.tie(nullptr);
+    return read(std::cin);
+  }
   errno = 0;
   std::ifstream input(path, std::ios::binary);
   if (!input.is_open()) {

@@ -78,20 +78,19 @@ bool open_prior(std::optional<std::filesystem::path> const& p1,
 struct PriorPaths {
     std::optional<std::filesystem::path> p1;
     std::optional<std::filesystem::path> clues;
-    // Whether p1 and clues are the defaults rather than given.
+    // Whether p1 is the default rather than given.
     bool p1_default = false;
-    bool clues_default = false;
 };
 
-// Sets each unset path of `paths` to its default, P1_INDEX_PATH or
-// CLUEDATA_PATH, when that exists.
+// Sets an unset p1 of `paths` to P1_INDEX_PATH when that exists, and an
+// unset clues to CLUEDATA_PATH.
 void default_prior_paths(PriorPaths* paths);
 
-// open_prior() of `paths`, except that a default index that can't be opened
-// is dropped from `paths` with a warning prefixed by `program`, and an out of
-// date p1 index is used with an alert prefixed by `program`. False,
+// open_prior() of `paths`, except that a default p1 index that can't be
+// opened is dropped from `paths` with a warning prefixed by `program`, and
+// an out of date p1 index is used with an alert prefixed by `program`. False,
 // diagnosed prefixed by `program`, naming any dropped index, when
-// open_prior() fails otherwise.
+// open_prior() fails otherwise, including on a default clue index.
 bool open_default_prior(std::string_view program, PriorPaths* paths,
                         std::optional<std::string> const& spec, bool all,
                         PriorWeights* weights, PairEvidenceSource* source);

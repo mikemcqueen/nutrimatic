@@ -37,12 +37,6 @@ static_assert(sizeof(Header) == 64);
 
 size_t padded(size_t size) { return (size + 7) & ~size_t(7); }
 
-uint64_t word_hash(std::string_view word) {
-    uint64_t hash = 14695981039346656037ULL;
-    for (char c : word) hash = (hash ^ uint8_t(c)) * 1099511628211ULL;
-    return hash;
-}
-
 long long mtime_ns(struct stat const& info) {
     return (long long)info.st_mtim.tv_sec * 1000000000LL +
         info.st_mtim.tv_nsec;
@@ -213,12 +207,10 @@ bool build_p1_index(std::filesystem::path const& dir,
     }
     entries.resize(kept);
 
-    std::vector<uint32_t> offsets{0};
-    std::string text;
-    for (std::string const& word : words) {
-        text += word;
-        offsets.push_back(uint32_t(text.size()));
-    }
+    WordTable table(words.size());
+    for (std::string const& word : words) table.add(word);
+    std::vector<uint32_t> const& offsets = table.offsets();
+    std::string const& text = table.text();
     std::vector<uint64_t> keys;
     std::vector<uint16_t> values;
     keys.reserve(entries.size());
@@ -233,14 +225,7 @@ bool build_p1_index(std::filesystem::path const& dir,
     for (size_t i = 1; i < pair_starts.size(); ++i)
         pair_starts[i] += pair_starts[i - 1];
 
-    size_t slots = 1;
-    while (slots < 2 * words.size()) slots *= 2;
-    std::vector<uint32_t> word_slots(slots, 0);
-    for (size_t id = 0; id < words.size(); ++id) {
-        size_t slot = word_hash(words[id]) & (slots - 1);
-        while (word_slots[slot] != 0) slot = (slot + 1) & (slots - 1);
-        word_slots[slot] = uint32_t(id + 1);
-    }
+    std::vector<uint32_t> const& word_slots = table.slots();
 
     Header header{};
     memcpy(header.magic, MAGIC, sizeof(MAGIC));
@@ -302,10 +287,10 @@ bool P1Index::open(std::filesystem::path const& path, std::string* error,
 
     std::string_view const sources(file_.data() + offset, header.source_text);
     offset += padded(sizes[0]);
-    word_offsets_ = {reinterpret_cast<uint32_t const*>(file_.data() + offset),
-                     header.words + 1};
+    word_table_.offsets =
+        reinterpret_cast<uint32_t const*>(file_.data() + offset);
     offset += padded(sizes[1]);
-    word_text_ = file_.data() + offset;
+    word_table_.text = file_.data() + offset;
     words_ = header.words;
     offset += padded(sizes[2]);
     keys_ = {reinterpret_cast<uint64_t const*>(file_.data() + offset),
@@ -315,23 +300,25 @@ bool P1Index::open(std::filesystem::path const& path, std::string* error,
     offset += padded(sizes[4]);
     pair_starts_ = reinterpret_cast<uint32_t const*>(file_.data() + offset);
     offset += padded(sizes[5]);
-    word_slots_ = {reinterpret_cast<uint32_t const*>(file_.data() + offset),
-                   header.word_slots};
-    if (word_offsets_[0] != 0 || word_offsets_[words_] != header.word_text)
+    word_table_.slots = {
+        reinterpret_cast<uint32_t const*>(file_.data() + offset),
+        header.word_slots};
+    if (word_table_.offsets[0] != 0 ||
+        word_table_.offsets[words_] != header.word_text)
         return bad("word offsets don't agree; rebuild it");
     for (size_t i = 0; i < words_; ++i)
-        if (word_offsets_[i] > word_offsets_[i + 1])
+        if (word_table_.offsets[i] > word_table_.offsets[i + 1])
             return bad("word offsets don't agree; rebuild it");
     if (pair_starts_[0] != 0 || pair_starts_[words_] != header.pairs)
         return bad("pair starts don't agree; rebuild it");
     for (size_t i = 0; i < words_; ++i)
         if (pair_starts_[i] > pair_starts_[i + 1])
             return bad("pair starts don't agree; rebuild it");
-    if (word_slots_.size <= words_ ||
-        (word_slots_.size & (word_slots_.size - 1)) != 0)
+    if (word_table_.slots.size <= words_ ||
+        (word_table_.slots.size & (word_table_.slots.size - 1)) != 0)
         return bad("word slots don't agree; rebuild it");
     bool empty_slot = false;
-    for (uint32_t slot : word_slots_) {
+    for (uint32_t slot : word_table_.slots) {
         if (slot > words_) return bad("word slots don't agree; rebuild it");
         empty_slot |= slot == 0;
     }
@@ -377,8 +364,8 @@ bool P1Index::open(std::filesystem::path const& path, std::string* error,
 }
 
 bool P1Index::yes(std::string_view a, std::string_view b, P1Yes* out) const {
-    int64_t const id_a = word(a);
-    int64_t const id_b = word(b);
+    int64_t const id_a = word_table_.find(a);
+    int64_t const id_b = word_table_.find(b);
     if (id_a < 0 || id_b < 0) return false;
     bool const swapped = id_b < id_a;
     uint64_t const low = uint64_t(swapped ? id_b : id_a);
@@ -393,17 +380,4 @@ bool P1Index::yes(std::string_view a, std::string_view b, P1Yes* out) const {
     out->ab = swapped ? high_low : low_high;
     out->ba = swapped ? low_high : high_low;
     return true;
-}
-
-int64_t P1Index::word(std::string_view text) const {
-    size_t const mask = word_slots_.size - 1;
-    for (size_t slot = word_hash(text) & mask; word_slots_[slot] != 0;
-         slot = (slot + 1) & mask) {
-        size_t const id = word_slots_[slot] - 1;
-        std::string_view const word(word_text_ + word_offsets_[id],
-                                    word_offsets_[id + 1] -
-                                        word_offsets_[id]);
-        if (word == text) return int64_t(id);
-    }
-    return -1;
 }
