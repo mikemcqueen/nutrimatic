@@ -316,6 +316,7 @@ anagram_sampler = executable('anagram-sampler', 'anagram-sampler.cpp',
 
 pair_prior = executable('pair-prior', 'pair-prior.cpp',
   link_with: [pair_evidence_lib, dfs_class_list_lib, optparse_lib],
+  dependencies: thread_dep,
   install: true)
 
 pair_answers_lib = static_library('pair-answers', 'pair-answers-impl.cpp',

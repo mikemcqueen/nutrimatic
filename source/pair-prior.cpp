@@ -12,13 +12,22 @@
 #include <algorithm>
 #include <cinttypes>
 #include <cmath>
+#include <condition_variable>
+#include <cstdarg>
 #include <cstdint>
 #include <cstdio>
+#include <deque>
 #include <filesystem>
+#include <functional>
+#include <iterator>
 #include <limits>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <system_error>
+#include <thread>
 #include <tuple>
 #include <unordered_set>
 #include <vector>
@@ -33,6 +42,8 @@ constexpr int OPT_PRIOR_WEIGHTS = 259;
 constexpr int OPT_RANKED = 260;
 constexpr int OPT_AS_PAIRS = 261;
 constexpr int OPT_MANIFEST = 262;
+constexpr int OPT_THREADS = 263;
+constexpr size_t BATCH_ROWS = 16384;
 
 struct Args {
     PriorPaths paths;
@@ -42,6 +53,7 @@ struct Args {
     bool ranked = false;
     bool as_pairs = false;
     std::optional<int> limit;
+    int threads = 0;
     std::vector<std::filesystem::path> pairs;
 };
 
@@ -54,7 +66,8 @@ struct ScoredRow {
 void usage(std::string_view program, FILE* out) {
     fprintf(out, "usage: %.*s [--p1 INDEX] [--clues CLUEDATA]\n"
             "       [--prior-weights SPEC | --manifest FILE | --features]\n"
-            "       [--ranked [--as-pairs] [-n N]] PAIRS-FILE...\n",
+            "       [--ranked [--as-pairs] [-n N]] [--threads N] "
+            "PAIRS-FILE...\n",
             SV_ARG(program));
     if (out != stdout) return;
 
@@ -98,6 +111,9 @@ void usage(std::string_view program, FILE* out) {
                     "with --ranked, print word,word in that order, no score");
     dfs_help_option("-n N",
                     "with --ranked, print only the first N rows; 0 prints all");
+    dfs_help_option("--threads N",
+                    "look pairs up on N threads, at most one per hardware "
+                    "thread, 0 for all of them (default 0)");
     dfs_help_option("-h, --help", "show this help");
     fputs("\n--prior-weights terms:\n", stdout);
     help_prior_terms();
@@ -113,6 +129,7 @@ bool parse_args(char* argv[], Args* out, bool* help) {
         { "ranked", OPT_RANKED, OPTPARSE_NONE },
         { "as-pairs", OPT_AS_PAIRS, OPTPARSE_NONE },
         { NULL, 'n', OPTPARSE_REQUIRED },
+        { "threads", OPT_THREADS, OPTPARSE_REQUIRED },
         { "help", 'h', OPTPARSE_NONE },
         { NULL, 0, OPTPARSE_NONE },
     };
@@ -148,6 +165,10 @@ bool parse_args(char* argv[], Args* out, bool* help) {
             out->limit = limit;
             break;
           }
+          case OPT_THREADS:
+            if (!parse_count(options.optarg, "--threads", &out->threads))
+                return false;
+            break;
           case 'h':
             *help = true;
             return true;
@@ -274,6 +295,171 @@ bool print_ranked(std::vector<ScoredRow>* rows, Args const& args) {
     return true;
 }
 
+// False when vsnprintf fails.
+bool append_format(std::string* out, char const* format, ...)
+    __attribute__((format(printf, 2, 3)));
+
+bool append_format(std::string* out, char const* format, ...) {
+    char buffer[256];
+    va_list args;
+    va_start(args, format);
+    va_list again;
+    va_copy(again, args);
+    int const size = vsnprintf(buffer, sizeof(buffer), format, args);
+    va_end(args);
+    if (size >= 0 && size_t(size) < sizeof(buffer)) {
+        out->append(buffer, size_t(size));
+    } else if (size > 0) {
+        size_t const at = out->size();
+        out->resize(at + size_t(size) + 1);
+        vsnprintf(out->data() + at, size_t(size) + 1, format, again);
+        out->resize(at + size_t(size));
+    }
+    va_end(again);
+    return size >= 0;
+}
+
+// Up to BATCH_ROWS rows in input order, then what a worker made of them:
+// output text, or under --ranked the scored rows.
+struct Batch {
+    struct Row {
+        size_t at;
+        size_t left_size;
+        size_t right_size;
+        uint64_t count;
+    };
+
+    std::string text;
+    std::vector<Row> rows;
+    std::string out;
+    std::vector<ScoredRow> ranked;
+    bool format_failed = false;
+    bool done = false;
+
+    void add(std::string_view left, std::string_view right, uint64_t count) {
+        rows.push_back({text.size(), left.size(), right.size(), count});
+        text += left;
+        text += right;
+    }
+    std::string_view left(Row const& row) const {
+        return std::string_view(text).substr(row.at, row.left_size);
+    }
+    std::string_view right(Row const& row) const {
+        return std::string_view(text).substr(row.at + row.left_size,
+                                             row.right_size);
+    }
+};
+
+// Batches looked up on worker threads and handed to `write` in the order
+// submitted. The calling thread looks batches up too when four per thread
+// started are in flight, so it works with no worker started. The
+// destructor drops the batches not yet written and joins the workers.
+class Pipeline {
+  public:
+    Pipeline(size_t threads, std::function<void(Batch*)> work,
+             std::function<bool(Batch*)> write)
+        : work_(std::move(work)), write_(std::move(write)) {
+        for (size_t t = 1; t < threads; ++t) {
+            try {
+                workers_.emplace_back([this] { run_worker(); });
+            } catch (std::system_error const&) {
+                break;
+            }
+        }
+        std::lock_guard<std::mutex> lock(mutex_);
+        limit_ = 4 * (workers_.size() + 1);
+    }
+
+    ~Pipeline() {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            stop_ = true;
+        }
+        changed_.notify_all();
+        for (std::thread& worker : workers_) worker.join();
+    }
+
+    // False when `write` failed.
+    bool submit(std::unique_ptr<Batch> batch) {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            queue_.push_back(std::move(batch));
+        }
+        changed_.notify_one();
+        while (busy())
+            if (!step()) return false;
+        return true;
+    }
+
+    // Writes every batch submitted. False when `write` failed.
+    bool finish() {
+        while (!empty())
+            if (!step()) return false;
+        return true;
+    }
+
+  private:
+    bool empty() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return queue_.empty();
+    }
+
+    bool busy() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return !queue_.empty() &&
+            (queue_.front()->done || queue_.size() >= limit_);
+    }
+
+    // Writes the first batch when it's done, else looks up the next pending
+    // one, else waits for the first to be done.
+    bool step() {
+        std::unique_lock<std::mutex> lock(mutex_);
+        if (queue_.front()->done) {
+            std::unique_ptr<Batch> const batch = std::move(queue_.front());
+            queue_.pop_front();
+            --next_;
+            lock.unlock();
+            return write_(batch.get());
+        }
+        if (next_ < queue_.size()) {
+            process(&lock);
+            return true;
+        }
+        changed_.wait(lock, [&] { return queue_.front()->done; });
+        return true;
+    }
+
+    void process(std::unique_lock<std::mutex>* lock) {
+        Batch* const batch = queue_[next_++].get();
+        lock->unlock();
+        work_(batch);
+        lock->lock();
+        batch->done = true;
+        changed_.notify_all();
+    }
+
+    void run_worker() {
+        std::unique_lock<std::mutex> lock(mutex_);
+        for (;;) {
+            changed_.wait(lock,
+                          [&] { return stop_ || next_ < queue_.size(); });
+            if (stop_) return;
+            process(&lock);
+        }
+    }
+
+    size_t limit_ = 0;
+    std::function<void(Batch*)> const work_;
+    std::function<bool(Batch*)> const write_;
+    std::mutex mutex_;
+    std::condition_variable changed_;
+    std::deque<std::unique_ptr<Batch>> queue_;
+    // queue_[next_] is the first batch not yet claimed.
+    size_t next_ = 0;
+    bool stop_ = false;
+    std::vector<std::thread> workers_;
+};
+
 }  // namespace
 
 int main(int argc, char* argv[]) {
@@ -305,11 +491,64 @@ int main(int argc, char* argv[]) {
         report(PROGRAM, "--ranked needs weights not negative");
         return 1;
     }
-    std::unordered_set<std::string> seen;
+    auto const work = [&](Batch* batch) {
+        for (Batch::Row const& row : batch->rows) {
+            std::string_view const left = batch->left(row);
+            std::string_view const right = batch->right(row);
+            PairEvidence const e = source.lookup(left, right);
+            if (args.features) {
+                batch->format_failed |= !append_format(&batch->out,
+                    "%.6f %.6f %3u %3u %2u %2u %2u %2u %2u %2u %2u %u %u "
+                    "%.*s,%.*s\n",
+                    e.p1 ? e.yes.ab : -1.0, e.p1 ? e.yes.ba : -1.0,
+                    e.clues.together, e.clues.adjacent,
+                    e.clues.adjacent_short, e.clues.exact,
+                    e.clues.min_words, e.clues.answer_links,
+                    e.clues.answer_exact, e.clues.answer_min_words,
+                    e.clues.phrase_answer, e.clues.clues_a,
+                    e.clues.clues_b, SV_ARG(left), SV_ARG(right));
+                continue;
+            }
+            double prior = prior_score(e, weights);
+            if (squared) prior *= prior;
+            if (args.ranked)
+                batch->ranked.push_back({double(row.count) * prior,
+                                         std::string(left),
+                                         std::string(right)});
+            else
+                batch->format_failed |= !append_format(&batch->out,
+                              "%.6f %.*s,%.*s\n", prior,
+                              SV_ARG(left), SV_ARG(right));
+        }
+    };
     std::vector<ScoredRow> ranked;
+    auto const write = [&](Batch* batch) {
+        if (batch->format_failed) {
+            report(PROGRAM, "can't format output");
+            return false;
+        }
+        if (args.ranked) {
+            std::move(batch->ranked.begin(), batch->ranked.end(),
+                      std::back_inserter(ranked));
+            return true;
+        }
+        if (fwrite(batch->out.data(), 1, batch->out.size(), stdout) ==
+            batch->out.size())
+            return true;
+        report(PROGRAM, "can't write output");
+        return false;
+    };
+    Pipeline pipeline(std::min(resolve_search_threads(args.threads),
+                               resolve_search_threads(0)),
+                      work, write);
+
+    std::unordered_set<std::string> seen;
+    std::unique_ptr<Batch> batch = std::make_unique<Batch>();
+    bool write_failed = false;
     RowFormat const format = args.ranked ? RowFormat::ranked : RowFormat::pairs;
+    bool read = true;
     for (std::filesystem::path const& path : args.pairs) {
-        bool const read = read_rows(PROGRAM, path, "pairs", format,
+        read = read_rows(PROGRAM, path, "pairs", format,
             [&](uint64_t count, DfsPairRow const& row, std::string const&) {
                 if (!seen.insert(pair_key(row.left, row.right)).second) {
                     if (!args.ranked) return true;
@@ -318,30 +557,25 @@ int main(int argc, char* argv[]) {
                            row.right.c_str());
                     return false;
                 }
-                PairEvidence const e = source.lookup(row.left, row.right);
-                if (!args.features) {
-                    double prior = prior_score(e, weights);
-                    if (squared) prior *= prior;
-                    if (args.ranked)
-                        ranked.push_back(
-                            {double(count) * prior, row.left, row.right});
-                    else
-                        printf("%.6f %s,%s\n", prior, row.left.c_str(),
-                               row.right.c_str());
-                    return true;
+                batch->add(row.left, row.right, count);
+                if (batch->rows.size() < BATCH_ROWS) return true;
+                if (!pipeline.submit(std::move(batch))) {
+                    write_failed = true;
+                    return false;
                 }
-                printf("%.6f %.6f %u %u %u %u %u %u %u %u %u %u %u %s,%s\n",
-                       e.p1 ? e.yes.ab : -1.0, e.p1 ? e.yes.ba : -1.0,
-                       e.clues.together, e.clues.adjacent,
-                       e.clues.adjacent_short, e.clues.exact,
-                       e.clues.min_words, e.clues.answer_links,
-                       e.clues.answer_exact, e.clues.answer_min_words,
-                       e.clues.phrase_answer, e.clues.clues_a,
-                       e.clues.clues_b, row.left.c_str(), row.right.c_str());
+                batch = std::make_unique<Batch>();
                 return true;
             });
-        if (!read) return 1;
+        if (!read) break;
     }
+    if (write_failed || (!read && args.ranked)) return 1;
+    if (!batch->rows.empty() && !pipeline.submit(std::move(batch))) return 1;
+    if (!pipeline.finish()) return 1;
+    if (!args.ranked && fflush(stdout) != 0) {
+        report(PROGRAM, "can't write output");
+        return 1;
+    }
+    if (!read) return 1;
     if (args.ranked && !print_ranked(&ranked, args)) return 1;
     return 0;
 }

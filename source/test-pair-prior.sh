@@ -97,9 +97,9 @@ expected='2.700008 pound,writer
 
 actual=$("$pair_prior" --clues "$test_dir/data/cluedata" --features \
   "$test_dir/pairs")
-expected='-1.000000 -1.000000 0 0 0 0 0 1 0 2 0 0 1 pound,writer
--1.000000 -1.000000 1 1 1 0 3 0 0 0 0 1 1 nine,darts
--1.000000 -1.000000 0 0 0 0 0 0 0 0 0 0 0 abelard,author'
+expected='-1.000000 -1.000000   0   0  0  0  0  1  0  2  0 0 1 pound,writer
+-1.000000 -1.000000   1   1  1  0  3  0  0  0  0 1 1 nine,darts
+-1.000000 -1.000000   0   0  0  0  0  0  0  0  0 0 0 abelard,author'
 [[ $actual == "$expected" ]] || fail "features are wrong: $actual"
 
 indexes=(--p1 "$test_dir/p1.idx" --clues "$test_dir/data/cluedata")
@@ -124,6 +124,26 @@ expected='144 pound writer
 45 nine darts
 5 abelard author'
 [[ $actual == "$expected" ]] || fail "options=squared is wrong: $actual"
+
+{ cat "$test_dir/pairs"; seq 40000 | awk '{ print "w" $1 ",writer" }'; } \
+  > "$test_dir/many"
+for mode in --features '--prior-weights mean=1,link=2'; do
+  # shellcheck disable=SC2086
+  one=$("$pair_prior" "${indexes[@]}" $mode --threads 1 - < "$test_dir/many")
+  # shellcheck disable=SC2086
+  three=$("$pair_prior" "${indexes[@]}" $mode --threads 3 - \
+    < "$test_dir/many")
+  [[ $one == "$three" && $(wc -l <<< "$one") == 40003 ]] ||
+    fail "$mode differs on 3 threads"
+done
+grep -vx writer,pound "$test_dir/many" | awk '{ print NR, $0 }' | tr , ' ' \
+  > "$test_dir/many-ranked"
+one=$("$pair_prior" "${indexes[@]}" --ranked --threads 1 \
+  "$test_dir/many-ranked")
+three=$("$pair_prior" "${indexes[@]}" --ranked --threads 3 \
+  "$test_dir/many-ranked")
+[[ $one == "$three" && $(wc -l <<< "$one") == 40003 ]] ||
+  fail "--ranked differs on 3 threads"
 
 printf '10 pound writer\n7 writer pound\n' > "$test_dir/dupe"
 "$pair_prior" "${indexes[@]}" --ranked "$test_dir/dupe" 2> err &&
