@@ -90,6 +90,13 @@ bool PairFilter::render_options(bool* entered) {
   ImGui::BeginDisabled(!has_required);
   bool const changed = toggle_button("rw", required);
   ImGui::EndDisabled();
+  if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip |
+                           ImGuiHoveredFlags_AllowWhenDisabled)) {
+    ImGui::SetTooltip(has_required
+                          ? "keep pairs with a word in sN.required"
+                          : "keep pairs with a word in sN.required (none "
+                            "loaded)");
+  }
   if (changed) required = !required;
   ImGui::SameLine();
   ImGui::AlignTextToFramePadding();

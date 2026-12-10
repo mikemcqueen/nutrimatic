@@ -27,7 +27,9 @@ inline constexpr int DEFAULT_FONT_SIZE = 15;
 // A "p:" label and a field sized for two digits showing *size while it isn't
 // being edited. Enter in the field stores its value in *size and returns true
 // when that's from MIN_FONT_SIZE to MAX_FONT_SIZE. `id` is the field's ID.
-bool font_size_input(std::string_view id, int* size);
+// Hovering the label or the field shows `tooltip`, unless it's empty.
+bool font_size_input(std::string_view id, int* size,
+                     std::string_view tooltip = {});
 
 // Writes value into text as a cv bound fitting a field sized for "0.00": two
 // decimals below 10, one below 100, none above.

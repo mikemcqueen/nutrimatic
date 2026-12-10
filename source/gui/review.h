@@ -44,8 +44,9 @@ class Review {
   ReviewKind kind() const { return kind_; }
 
   // Draws the review with its list over the screen rect from `min` to `max`
-  // and its status line just above, in the colors of a focused ListBox.
-  Result render(ImVec2 min, ImVec2 max);
+  // and its status line just above, in the colors of a focused ListBox. The
+  // list's rows, SUBMIT and CANCEL are drawn at `font_size`.
+  Result render(ImVec2 min, ImVec2 max, float font_size);
 
   // Asks to close pgui. True when it can close now: nothing is checked, or a
   // SUBMIT is recording the checks. Otherwise asks, as CANCEL does, to discard

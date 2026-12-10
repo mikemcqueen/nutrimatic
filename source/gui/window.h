@@ -39,8 +39,9 @@
 // it sizes the text everywhere but the columns' ListBoxes, which use their
 // columns' p: (see Column). Ctrl+wheel steps the p: of the column whose ListBox
 // has keyboard focus, or else FontSizeBase from the next frame, by 1 for each
-// whole unit of wheel motion, kept from MIN_FONT_SIZE to MAX_FONT_SIZE. Both
-// sizes are kept across sessions (see pgui.cpp).
+// whole unit of wheel motion, kept from MIN_FONT_SIZE to MAX_FONT_SIZE. The
+// p: label and field's tooltip says what it sizes, its range, and the
+// Ctrl+wheel shortcut. Both sizes are kept across sessions (see pgui.cpp).
 // The letters fields start from app_state(), and Enter in any of them, or
 // toggling "new", stores all three and "new" there and validates them (see
 // AppState::validate_letters()), bumping app_state()'s generation when what the

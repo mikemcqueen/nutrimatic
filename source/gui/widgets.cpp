@@ -26,9 +26,15 @@ bool clearable_input(std::string_view id, char* text, size_t size,
   return changed;
 }
 
-bool font_size_input(std::string_view id, int* size) {
+bool font_size_input(std::string_view id, int* size,
+                     std::string_view tooltip) {
+  auto const show_tooltip = [&] {
+    if (!tooltip.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+      ImGui::SetTooltip("%.*s", int(tooltip.size()), tooltip.data());
+  };
   ImGui::AlignTextToFramePadding();
   ImGui::TextUnformatted("p:");
+  show_tooltip();
   ImGui::SameLine(0, 0);
   ImGui::SetNextItemWidth(ImGui::CalcTextSize("00").x +
                           2 * ImGui::GetStyle().FramePadding.x);
@@ -36,6 +42,7 @@ bool font_size_input(std::string_view id, int* size) {
   int field = *size;
   bool const entered = ImGui::InputInt("##size", &field, 0, 0,
                                        ImGuiInputTextFlags_EnterReturnsTrue);
+  show_tooltip();
   ImGui::PopID();
   if (!entered || field < MIN_FONT_SIZE || field > MAX_FONT_SIZE) return false;
   *size = field;

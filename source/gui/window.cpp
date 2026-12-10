@@ -271,7 +271,11 @@ void Window::render() {
     }
     ImGui::TableNextColumn();
     int font_size = int(std::lround(style.FontSizeBase));
-    if (font_size_input("font_size", &font_size)) {
+    static std::string const font_size_tooltip =
+        "font size outside the column lists, " +
+        std::to_string(MIN_FONT_SIZE) + "-" + std::to_string(MAX_FONT_SIZE) +
+        "; Ctrl+wheel steps it while no column list has keyboard focus";
+    if (font_size_input("font_size", &font_size, font_size_tooltip)) {
       style._NextFrameFontSizeBase = float(font_size);
       ImGui::MarkIniSettingsDirty();
     }
@@ -378,7 +382,8 @@ void Window::render() {
   if (review_) {
     Review::Result const result =
         review_->render(columns_[reviewed_].list_.rect_min(),
-                        columns_[reviewed_].list_.rect_max());
+                        columns_[reviewed_].list_.rect_max(),
+                        float(columns_[reviewed_].font_size_));
     if (result != Review::Result::open) {
       if (result == Review::Result::submitted) {
         if (review_->kind() == ReviewKind::words)

@@ -232,7 +232,7 @@ std::unique_ptr<Review> Review::open(ReviewKind kind, SharedLines items,
   return review;
 }
 
-Review::Result Review::render(ImVec2 min, ImVec2 max) {
+Review::Result Review::render(ImVec2 min, ImVec2 max, float font_size) {
   Result result = Result::open;
   if (job_ && job_->done.load(std::memory_order_acquire)) {
     worker_.join();
@@ -282,7 +282,9 @@ Review::Result Review::render(ImVec2 min, ImVec2 max) {
   }
 
   Confirm const before = confirm_;
+  ImGui::PushFont(nullptr, font_size);
   render_rows();
+  ImGui::PopFont();
   if (confirm_ == Confirm::none && !job_ &&
       ImGui::Shortcut(ImGuiKey_Escape))
     confirm_ = Confirm::cancel;

@@ -13,21 +13,22 @@
 // LetterToolsParams. Its option widgets are an "rw" toggle button setting
 // required, greyed out and turned off unless AppState::required_words holds the
 // words of sN.required in the seed directory for the sentence N, which run()
-// then hands pfilter as its required words, then a "u:" field with a clear
-// button setting used, which the Column adds to its used letters; clearing it
-// counts as Enter. Its second row has "m" and "x" fields setting min_letters
-// and max_letters, then a "cv" toggle button, starting on, setting cv, then "m"
-// and "x" fields, starting at 0.00 and 10.0 and greyed out unless cv is set,
-// setting min_cv and max_cv, then an "X" button, greyed out like them,
-// resetting the fields to those defaults (see cv_range_input()), then an "ex"
-// toggle button setting exact, which requires letters. Its fields set their
-// options when apply_fields() is called. While cv is set, items whose ratio
-// lies outside [min_cv, max_cv] are hidden (see display_hides()).
-// With cv, which requires letters, each kept line is followed by a space and
-// the consonant/vowel ratio of the letters its pair leaves (see
-// remaining_cv_ratio()), lowest ratio first, as pfilter --cv prints them.
-// Without cv, the kept lines are sorted. Its Column's shown pairs can be
-// reviewed, and saved, and its Column hides the old pairs (see Column).
+// then hands pfilter as its required words, and whose tooltip, shown even while
+// greyed out, says so; then a "u:" field with a clear button setting used,
+// which the Column adds to its used letters; clearing it counts as Enter. Its
+// second row has "m" and "x" fields setting min_letters and max_letters, then a
+// "cv" toggle button, starting on, setting cv, then "m" and "x" fields,
+// starting at 0.00 and 10.0 and greyed out unless cv is set, setting min_cv and
+// max_cv, then an "X" button, greyed out like them, resetting the fields to
+// those defaults (see cv_range_input()), then an "ex" toggle button setting
+// exact, which requires letters. Its fields set their options when
+// apply_fields() is called. While cv is set, items whose ratio lies outside
+// [min_cv, max_cv] are hidden (see display_hides()). With cv, which requires
+// letters, each kept line is followed by a space and the consonant/vowel ratio
+// of the letters its pair leaves (see remaining_cv_ratio()), lowest ratio
+// first, as pfilter --cv prints them. Without cv, the kept lines are sorted.
+// Its Column's shown pairs can be reviewed, and saved, and its Column hides the
+// old pairs (see Column).
 struct PairFilter {
   static constexpr bool reads_pairs = true;
   static constexpr bool reads_classified = true;
